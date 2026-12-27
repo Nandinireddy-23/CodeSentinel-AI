@@ -5,7 +5,7 @@ import Login from "./Login";
 import { useAuth } from "./context/AuthContext";
 import { logoutUser } from "./services/authService";
 
-const API_URL = "http://localhost:5000";
+const API_URL = "https://code-sentinel-ai-i1xf.vercel.app";
 
 const navigation = [
   { icon: "⌂", label: "Overview" },
@@ -185,37 +185,101 @@ function App() {
   };
 
 
-  const handleSelectFixRecord = (recordId) => {
-    const record = history.find((item) => item.id === recordId);
-    console.log("SELECTED FIX RECORD:", record);
+  
+const handleSelectFixRecord = (recordId) => {
+  const record = history.find((item) => item.id === recordId);
 
-    setSelectedFixRecord(recordId);
-    setFixOriginalCode(
-  typeof record?.code === "string" ? record.code : ""
-);
-    setFixSuggestedCode(record?.code || "");
+  if (!record) {
+    setFixMessage("Selected analysis record could not be found.");
+    return;
+  }
 
-    const recommendations = record?.analysis?.fixRecommendations || [];
+  console.log("Selected Fix Record:", record);
 
-    setFixRecommendation(
-      recommendations
-        .map((item) =>
-          typeof item === "string"
-            ? item
-            : `${item.recommendation || item.message || ""} ${
-                item.suggestedFix || ""
-              }`
-        )
-        .join("\n\n")
+  setSelectedFixRecord(recordId);
+
+  setFixOriginalCode(
+    typeof record.code === "string" ? record.code : ""
+  );
+
+  // Never present the original code as an automatically generated fix.
+  setFixSuggestedCode("");
+
+  const recommendations =
+    record.analysis?.fixRecommendations || [];
+
+  setFixRecommendation(
+    recommendations
+      .map((item) =>
+        typeof item === "string"
+          ? item
+          : `${item.recommendation || item.message || ""} ${
+              item.suggestedFix || ""
+            }`
+      )
+      .join("\n\n")
+  );
+
+  setFixPreview(null);
+  setFixDecision(null);
+  setFixVerification(null);
+
+  setFixMessage(
+    "Review the recommendations and enter your corrected code before generating a preview."
+  );
+};
+
+
+
+const handleGenerateFix = async () => {
+  if (!fixOriginalCode.trim()) {
+    setFixMessage("Please select an analysis record first.");
+    return;
+  }
+
+  setFixLoading(true);
+  setFixMessage("");
+  setFixPreview(null);
+  setFixDecision(null);
+  setFixVerification(null);
+  setFixSuggestedCode("");
+
+  try {
+    const token = await currentUser.getIdToken(true);
+
+    const response = await fetch(`${API_URL}/api/fixes/generate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        originalCode: fixOriginalCode,
+      }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.message || "Unable to generate a proposed fix.");
+    }
+
+    setFixSuggestedCode(result.suggestedCode || "");
+
+    const unresolvedMessage =
+      result.unresolvedIssues?.length > 0
+        ? ` Manual review required: ${result.unresolvedIssues.join(" ")}`
+        : "";
+
+    setFixMessage(
+      (result.message || "Proposed fix generated.") + unresolvedMessage
     );
-
-    setFixPreview(null);
-    setFixDecision(null);
-    setFixVerification(null);
-    setFixMessage("");
-  };
-
-
+  } catch (error) {
+    setFixMessage(error.message || "Fix generation failed.");
+  } finally {
+    setFixLoading(false);
+  }
+};
 
   const handleFixPreview = async () => {
     if (!fixOriginalCode.trim() || !fixSuggestedCode.trim()) {
@@ -260,42 +324,56 @@ function App() {
     }
   };
   
-  const handleFixDecision = async (action) => {
-    if (!fixPreview) {
-      setFixMessage("Generate a fix preview first.");
-      return;
+  
+const handleFixDecision = async (action) => {
+  if (!fixPreview || !fixPreview.changesAvailable) {
+    setFixMessage("Generate a valid preview with actual code changes first.");
+    return;
+  }
+
+  if (
+    !fixOriginalCode.trim() ||
+    !fixSuggestedCode.trim() ||
+    fixOriginalCode === fixSuggestedCode
+  ) {
+    setFixMessage("Cannot approve or reject an unchanged or empty proposal.");
+    return;
+  }
+
+  setFixLoading(true);
+  setFixMessage("");
+  setFixVerification(null);
+
+  try {
+    const token = await currentUser.getIdToken(true);
+
+    const response = await fetch(`${API_URL}/api/fixes/decision`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        action,
+        originalCode: fixOriginalCode,
+        suggestedCode: fixSuggestedCode,
+      }),
+    });
+
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
+      throw new Error(result.message || "Unable to process your decision.");
     }
 
-    setFixLoading(true);
-    setFixMessage("");
-    setFixVerification(null);
-
-    try {
-      const token = await currentUser.getIdToken(true);
-
-      const response = await fetch(`${API_URL}/api/fixes/decision`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ action }),
-      });
-
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "Unable to process your decision.");
-      }
-
-      setFixDecision(result);
-      setFixMessage(result.message);
-    } catch (error) {
-      setFixMessage(error.message || "Decision could not be processed.");
-    } finally {
-      setFixLoading(false);
-    }
-  };
+    setFixDecision(result);
+    setFixMessage(result.message);
+  } catch (error) {
+    setFixMessage(error.message || "Decision could not be processed.");
+  } finally {
+    setFixLoading(false);
+  }
+};
 
 
   const handleVerifyFix = async () => {
@@ -939,12 +1017,21 @@ function App() {
             placeholder="Edit the proposed corrected code here..."
           />
 
+          
+          <button
+            onClick={handleGenerateFix}
+            disabled={fixLoading || !fixOriginalCode.trim()}
+          >
+            {fixLoading ? "Generating Fix..." : "Generate Suggested Fix"}
+          </button>
+
           <button
             onClick={handleFixPreview}
-            disabled={fixLoading}
+            disabled={fixLoading || !fixSuggestedCode.trim()}
           >
             {fixLoading ? "Generating Preview..." : "Preview Proposed Fix"}
           </button>
+
         </div>
 
         {fixPreview && (

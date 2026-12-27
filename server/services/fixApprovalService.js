@@ -1,12 +1,29 @@
+
 const createFixPreview = (originalCode, suggestedCode, recommendation) => {
   if (
     typeof originalCode !== "string" ||
     typeof suggestedCode !== "string" ||
+    !originalCode.trim() ||
     !suggestedCode.trim()
   ) {
     return {
       success: false,
+      changesAvailable: false,
       message: "Valid original and suggested code are required."
+    };
+  }
+
+  const changesAvailable = originalCode !== suggestedCode;
+
+  if (!changesAvailable) {
+    return {
+      success: false,
+      changesAvailable: false,
+      approvalRequired: false,
+      originalCode,
+      suggestedCode,
+      message: "No changes detected. An unchanged fix cannot be approved.",
+      status: "Preview rejected."
     };
   }
 
@@ -15,12 +32,12 @@ const createFixPreview = (originalCode, suggestedCode, recommendation) => {
     originalCode,
     suggestedCode,
     recommendation: recommendation || "Review the proposed changes.",
-    changesAvailable: originalCode !== suggestedCode,
+    changesAvailable: true,
     approvalRequired: true,
-    status: "Pending user approval."
+    status: "Pending user approval.",
+    message: "Changes detected. Review the proposed code before approval."
   };
 };
-
 
 const processFixDecision = (decision) => {
   if (!decision || !decision.action) {
@@ -38,12 +55,21 @@ const processFixDecision = (decision) => {
   }
 
   if (decision.action === "approve") {
+    if (decision.changesAvailable !== true) {
+      return {
+        success: false,
+        approved: false,
+        rejected: false,
+        message: "Cannot approve a fix without actual code changes."
+      };
+    }
+
     return {
       success: true,
       approved: true,
       rejected: false,
       status: "Fix approved by user.",
-      message: "The proposed fix has been approved."
+      message: "The proposed changes have been approved."
     };
   }
 
@@ -60,5 +86,3 @@ module.exports = {
   createFixPreview,
   processFixDecision
 };
-
-
